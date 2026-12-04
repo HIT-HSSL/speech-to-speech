@@ -103,6 +103,7 @@ class BaseHandler(Generic[InT, OutT]):
     def output_for_queue(self, output: OutT, source_input: InT) -> OutT | AudioOutput:
         cancel_generation = getattr(source_input, "cancel_generation", None)
         response_key = getattr(source_input, "response_key", None)
+        audible_revision = getattr(source_input, "audible_revision", None)
         cleanup_only = getattr(source_input, "cleanup_only", False)
         if (cancel_generation is not None or response_key is not None or cleanup_only) and (
             isinstance(output, bytes) or hasattr(output, "tobytes")
@@ -112,6 +113,7 @@ class BaseHandler(Generic[InT, OutT]):
                 audio=audio,
                 cancel_generation=cancel_generation,
                 response_key=response_key,
+                audible_revision=audible_revision,
                 cleanup_only=cleanup_only,
             )
         return output

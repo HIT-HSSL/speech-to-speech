@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from speech_to_speech.api.openai_realtime.service import RealtimeService
 from speech_to_speech.api.openai_realtime.transports import SessionTransport
 from speech_to_speech.pipeline.cancel_scope import CancelScope
+from speech_to_speech.pipeline.extensions import AudibleRevisionScope, SpeechInjectionPort
 
 
 class OutputSignal:
@@ -134,6 +135,8 @@ class PipelineUnit(BaseModel):
     output_queue: Queue
     text_output_queue: Queue
     text_prompt_queue: Queue
+    speech_injection: SpeechInjectionPort | None = None
+    audible_revisions: AudibleRevisionScope = Field(default_factory=AudibleRevisionScope)
     # Level-triggered wakeup for the async send loop (#692), fired by puts on
     # output_queue and text_output_queue (both NotifyingQueue).
     output_signal: OutputSignal

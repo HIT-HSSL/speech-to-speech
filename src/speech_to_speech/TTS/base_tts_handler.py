@@ -7,6 +7,7 @@ from contextlib import nullcontext
 from speech_to_speech.baseHandler import BaseHandler
 from speech_to_speech.pipeline.cancel_scope import CancelScope
 from speech_to_speech.pipeline.console import console
+from speech_to_speech.pipeline.extensions import AudibleRevisionScope
 from speech_to_speech.pipeline.handler_types import TTSIn, TTSOut
 from speech_to_speech.pipeline.messages import AUDIO_RESPONSE_DONE, EndOfResponse, TTSInput
 from speech_to_speech.pipeline.speculative_turns import SpeculativeTurnTracker
@@ -23,6 +24,7 @@ class BaseTTSHandler(BaseHandler[TTSIn, TTSOut]):
     cancel_scope: CancelScope | None = None
     turn_latency_store: TurnLatencyStore | None = None
     speculative_turns: SpeculativeTurnTracker | None = None
+    audible_revisions: AudibleRevisionScope | None = None
     _print_assistant_text: bool = True
     _active_tts_input: TTSInput | None = None
     _active_timer: TTSResponseTimer | None = None
@@ -185,6 +187,12 @@ class BaseTTSHandler(BaseHandler[TTSIn, TTSOut]):
         if generation is not None and self.cancel_scope is not None and self.cancel_scope.is_stale(generation):
             return True
         active = tts_input if tts_input is not None else self._active_tts_input
+        if (
+            active is not None
+            and self.audible_revisions is not None
+            and self.audible_revisions.is_stale(active.audible_revision)
+        ):
+            return True
         if active is not None and active.turn_id is not None and active.turn_revision is not None:
             is_latest = getattr(self.speculative_turns, "is_latest", None)
             if callable(is_latest) and not is_latest(active.turn_id, active.turn_revision):

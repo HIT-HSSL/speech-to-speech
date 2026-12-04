@@ -91,6 +91,14 @@ from speech_to_speech.pipeline.events import (
     TranscriptionCompletedEvent,
     TranscriptionFailedEvent,
 )
+from speech_to_speech.pipeline.extensions import (
+    FinalTextStarted,
+    FunctionFinished,
+    FunctionStarted,
+    RealtimeLifecycleObserver,
+    TurnAdmitted,
+    TurnFinished,
+)
 from speech_to_speech.pipeline.messages import GenerateResponseRequest
 from speech_to_speech.pipeline.queue_types import TextPromptItem
 from speech_to_speech.pipeline.speculative_turns import SpeculativeTurnTracker, TurnGateAction, TurnPhase
@@ -426,6 +434,7 @@ class RealtimeService:
         default_instructions: str | None = None,
         min_interruption_words: int = 0,
         false_interruption_timeout_ms: int = 2000,
+        lifecycle_observer: RealtimeLifecycleObserver | None = None,
     ) -> None:
         self.text_prompt_queue = text_prompt_queue
         self.should_listen = should_listen
@@ -437,6 +446,8 @@ class RealtimeService:
         self._default_instructions = default_instructions
         self.min_interruption_words = max(0, min_interruption_words)
         self.false_interruption_timeout_ms = max(1, false_interruption_timeout_ms)
+        self.lifecycle_observer = lifecycle_observer
+        self._observed_final_text: set[tuple[str, str | None]] = set()
         # False when the pipeline has no STT: nothing would settle an interruption.
         self.transcribes_speech: bool = True
         # None means the active backend does not declare a complete language set.
@@ -542,6 +553,7 @@ class RealtimeService:
         self.history.close_session(conn_id)
         st = self._conns.pop(conn_id, None)
         if st is not None:
+            self._observed_final_text = {key for key in self._observed_final_text if key[0] != conn_id}
             # Suppress any in-flight compaction splice so a daemon worker can't
             # mutate a Chat tied to a closed session, and don't make further
             # billable LLM calls on its behalf once the splice is suppressed.
@@ -677,7 +689,19 @@ class RealtimeService:
         return self.response.finish_audio_output(conn_id, response_key)
 
     def handle_response_create(self, conn_id: str, event: ResponseCreateEvent) -> ServerEvent | None:
-        return self.response.handle_response_create(conn_id, event)
+        result = self.response.handle_response_create(conn_id, event)
+        if isinstance(result, ResponseCreatedEvent):
+            st = self._state(conn_id)
+            self._notify_lifecycle(
+                "turn_admitted",
+                TurnAdmitted(
+                    session_id=conn_id,
+                    response_key=st.current_response_key or "",
+                    turn_id=st.current_response_turn_id,
+                    turn_revision=st.current_response_turn_revision,
+                ),
+            )
+        return result
 
     def handle_conversation_item_truncate(self, conn_id: str, event: ConversationItemTruncateEvent) -> None:
         self.response.handle_conversation_item_truncate(conn_id, event)
@@ -686,7 +710,16 @@ class RealtimeService:
         self.response.truncate_unplayed_audio(conn_id, unplayed_ms)
 
     def handle_response_cancel(self, conn_id: str) -> list[ServerEvent]:
-        return self.response.handle_response_cancel(conn_id)
+        st = self._state(conn_id)
+        response_key = st.current_response_key
+        events = self.response.handle_response_cancel(conn_id)
+        if response_key is not None:
+            self._notify_lifecycle(
+                "turn_finished",
+                TurnFinished(session_id=conn_id, response_key=response_key, status="cancelled"),
+            )
+            self._observed_final_text.discard((conn_id, response_key))
+        return events
 
     def finish_response(
         self,
@@ -737,6 +770,11 @@ class RealtimeService:
             # generate from the updated conversation instead.
             self.response.discard_tool_followup_prefetch(conn_id)
         events = self.conversation.handle_conversation_item_create(conn_id, event)
+        if isinstance(event.item, RealtimeConversationItemFunctionCallOutput):
+            self._notify_lifecycle(
+                "function_finished",
+                FunctionFinished(session_id=conn_id, call_id=event.item.call_id),
+            )
         self.response.maybe_start_tool_followup_prefetch(conn_id)
         return events
 
@@ -791,14 +829,45 @@ class RealtimeService:
         try:
             self.history.stage(conn_id, event)
             if isinstance(event, AssistantOutputEvent):
-                return self.response.on_assistant_output(conn_id, event)
+                result = self.response.on_assistant_output(conn_id, event)
+                key = (conn_id, event.response_key)
+                if event.text and key not in self._observed_final_text:
+                    self._observed_final_text.add(key)
+                    self._notify_lifecycle(
+                        "final_text_started",
+                        FinalTextStarted(session_id=conn_id, response_key=event.response_key, text=event.text),
+                    )
+                return result
             if isinstance(event, AssistantResponseDoneEvent):
-                return self.response.on_assistant_response_done(conn_id, event)
+                result = self.response.on_assistant_response_done(conn_id, event)
+                self._notify_lifecycle(
+                    "turn_finished",
+                    TurnFinished(session_id=conn_id, response_key=event.response_key, status=event.status),
+                )
+                self._observed_final_text.discard((conn_id, event.response_key))
+                return result
             handler = self._pipeline_dispatch.get(type(event))
             if handler is None:
                 logger.debug("Unhandled pipeline event type: %s", type(event).__name__)
                 return []
-            return handler(conn_id, event)
+            result = handler(conn_id, event)
+            if isinstance(event, AssistantToolCallReadyEvent):
+                self._notify_lifecycle(
+                    "function_started",
+                    FunctionStarted(
+                        session_id=conn_id,
+                        response_key=event.response_key,
+                        call_id=event.part.tool.call_id,
+                        name=event.part.tool.name,
+                    ),
+                )
+            elif isinstance(event, ResponseFailedEvent):
+                self._notify_lifecycle(
+                    "turn_finished",
+                    TurnFinished(session_id=conn_id, response_key=event.response_key, status="failed"),
+                )
+                self._observed_final_text.discard((conn_id, event.response_key))
+            return result
         except HistoryCommitError as exc:
             log_exception(logger, "History acceptance failed", exc)
             return self._on_response_failed(
@@ -810,6 +879,15 @@ class RealtimeService:
                     message=str(exc),
                 ),
             )
+
+    def _notify_lifecycle(self, method: str, event: object) -> None:
+        observer = self.lifecycle_observer
+        if observer is None:
+            return
+        try:
+            getattr(observer, method)(event)
+        except Exception:
+            logger.exception("Realtime lifecycle observer failed during %s", method)
 
     def is_turn_output_held(self, event: object) -> bool:
         """Whether assistant output must wait for its speculative turn to settle.

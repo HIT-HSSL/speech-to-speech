@@ -17,6 +17,18 @@ from speech_to_speech.pipeline.events import (
     TokenUsageEvent,
     TranscriptionCompletedEvent,
 )
+from speech_to_speech.pipeline.extensions import (
+    AudibleRevision,
+    AudibleRevisionScope,
+    FinalTextStarted,
+    FunctionFinished,
+    FunctionStarted,
+    GroundedUtterance,
+    RealtimeLifecycleObserver,
+    SpeechInjectionPort,
+    TurnAdmitted,
+    TurnFinished,
+)
 from speech_to_speech.pipeline.messages import (
     AUDIO_RESPONSE_DONE,
     PIPELINE_END,
@@ -37,6 +49,8 @@ from speech_to_speech.pipeline.messages import (
 
 __all__ = [
     "AUDIO_RESPONSE_DONE",
+    "AudibleRevision",
+    "AudibleRevisionScope",
     "AssistantOutputEvent",
     "AssistantOutputPart",
     "AssistantReasoningPart",
@@ -48,7 +62,11 @@ __all__ = [
     "CancelScope",
     "ControlKind",
     "EndOfResponse",
+    "FinalTextStarted",
+    "FunctionFinished",
+    "FunctionStarted",
     "GenerateResponseRequest",
+    "GroundedUtterance",
     "LLMResponseChunk",
     "PIPELINE_END",
     "PartialTranscription",
@@ -56,14 +74,18 @@ __all__ = [
     "PipelineControlMessage",
     "PipelineEvent",
     "PipelineMessage",
+    "RealtimeLifecycleObserver",
     "SESSION_END",
     "SpeechStartedEvent",
+    "SpeechInjectionPort",
     "SpeechStoppedEvent",
     "TTSInput",
     "TokenUsage",
     "TokenUsageEvent",
     "Transcription",
     "TranscriptionCompletedEvent",
+    "TurnAdmitted",
+    "TurnFinished",
     "VADAudio",
     "is_control_message",
 ]

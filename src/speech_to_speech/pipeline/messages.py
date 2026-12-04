@@ -258,6 +258,7 @@ class TTSInput(PipelineMessage):
     speech_stopped_at_s: float | None = None
     cancel_generation: int | None = None
     response_key: str | None = Field(default=None, exclude=True, repr=False)
+    audible_revision: int | None = Field(default=None, exclude=True, repr=False)
     prefetch_transaction: Any = Field(default=None, exclude=True, repr=False)
 
     @model_validator(mode="before")
@@ -286,6 +287,7 @@ class AudioOutput(PipelineMessage):
     visemes: list[Viseme] = Field(default_factory=list)
     cancel_generation: int | None = None
     response_key: str | None = Field(default=None, exclude=True, repr=False)
+    audible_revision: int | None = Field(default=None, exclude=True, repr=False)
     cleanup_only: bool = False
 
 

@@ -160,6 +160,10 @@ def _response_event_key(item: Any) -> str | None:
     return None
 
 
+def _revision_is_discardable(unit: PipelineUnit, item: Any) -> bool:
+    return unit.audible_revisions.is_stale(getattr(item, "audible_revision", None))
+
+
 def _response_key_is_obsolete(unit: PipelineUnit, session_id: str, response_key: str | None) -> bool:
     """Whether *response_key* belongs to a closed response rather than a queued one."""
     if response_key is None:
@@ -307,7 +311,7 @@ def _generation_is_discardable(unit: PipelineUnit, generation: int | None) -> bo
 
 
 def _should_discard_audio(unit: PipelineUnit, item: Any) -> bool:
-    return _generation_is_discardable(unit, _audio_generation(item))
+    return _generation_is_discardable(unit, _audio_generation(item)) or _revision_is_discardable(unit, item)
 
 
 def _safe_unregister(unit: PipelineUnit, session_id: str) -> None:
@@ -1254,7 +1258,9 @@ def create_app(
                     if isinstance(audio_chunk, _RESPONSE_PIPELINE_EVENTS):
                         generation = getattr(audio_chunk, "cancel_generation", None)
                         response_key = _response_event_key(audio_chunk)
-                        if _generation_is_discardable(unit, generation):
+                        if _generation_is_discardable(unit, generation) or _revision_is_discardable(
+                            unit, audio_chunk
+                        ):
                             continue
                         if session_id is not None and _response_key_is_obsolete(unit, session_id, response_key):
                             _discard_obsolete_response_key(unit, session_id, response_key)

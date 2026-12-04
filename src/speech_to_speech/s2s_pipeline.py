@@ -11,7 +11,7 @@ from queue import Queue
 from sys import modules, platform
 from threading import Event
 from types import FrameType
-from typing import Any, Literal, Optional, Sequence
+from typing import Any, Callable, Literal, Optional, Sequence
 
 import nltk
 import torch
@@ -37,6 +37,7 @@ from speech_to_speech.backend_registry import (
 )
 from speech_to_speech.pipeline.cancel_scope import CancelScope
 from speech_to_speech.pipeline.console import console, model_startup_output
+from speech_to_speech.pipeline.extensions import AudibleRevisionScope, RealtimeLifecycleObserver, SpeechInjectionPort
 from speech_to_speech.pipeline.queue_types import (
     AudioInItem,
     AudioOutItem,
@@ -59,6 +60,7 @@ from speech_to_speech.speech_languages import (
     normalize_language,
 )
 from speech_to_speech.STT.transcription_notifier import TranscriptionNotifier
+from speech_to_speech.TTS.base_tts_handler import BaseTTSHandler
 from speech_to_speech.utils.thread_manager import ThreadManager
 from speech_to_speech.utils.utils import resolve_device
 from speech_to_speech.VAD.vad_handler import VADHandler
@@ -626,6 +628,7 @@ def _build_pipeline_unit(
     llm_backend: BackendSelection,
     tts_backend: BackendSelection,
     resource_ledger: list[Any] | None = None,
+    extension_factory: Callable[[int, SpeechInjectionPort], RealtimeLifecycleObserver | None] | None = None,
 ) -> "PipelineUnit":
     """Build one isolated pipeline with its own state and queues.
 
@@ -657,9 +660,13 @@ def _build_pipeline_unit(
     lm_processed_queue: Queue[TTSInItem] = Queue()
     text_output_queue: Queue[TextEventItem] = NotifyingQueue(signal=output_signal)
 
+    audible_revisions = AudibleRevisionScope()
+    speech_injection = SpeechInjectionPort(lm_processed_queue, audible_revisions)
+
     chat_size = llm_selection.config.get("chat_size", 10)
     default_instructions = llm_selection.config.get("init_chat_prompt")
 
+    lifecycle_observer = extension_factory(index, speech_injection) if extension_factory is not None else None
     service = RealtimeService(
         text_prompt_queue=text_prompt_queue,
         should_listen=should_listen,
@@ -669,6 +676,7 @@ def _build_pipeline_unit(
         default_instructions=default_instructions,
         min_interruption_words=module_kwargs.min_interruption_words,
         false_interruption_timeout_ms=module_kwargs.false_interruption_timeout_ms,
+        lifecycle_observer=lifecycle_observer,
     )
 
     if module_kwargs.enable_live_transcription and not stt_selection.spec.capabilities.streams_audio_chunks:
@@ -700,6 +708,8 @@ def _build_pipeline_unit(
     for h in handlers:
         h.pipeline_index = index
         h.turn_latency_store = turn_latency_store
+        if isinstance(h, BaseTTSHandler):
+            h.audible_revisions = audible_revisions
 
     # Validate only against language sets already known to the active backends.
     # The fixed suffix is STT → [notifier] → LM → processor → TTS → [visemes].
@@ -780,6 +790,8 @@ def _build_pipeline_unit(
         output_queue=send_audio_chunks_queue,
         text_output_queue=text_output_queue,
         text_prompt_queue=text_prompt_queue,
+        speech_injection=speech_injection,
+        audible_revisions=audible_revisions,
         output_signal=output_signal,
         handlers=handlers,
     )
@@ -793,6 +805,7 @@ def build_pipeline(
     *,
     host: str | None = None,
     warm_auto_language_detector: bool = True,
+    extension_factory: Callable[[int, SpeechInjectionPort], RealtimeLifecycleObserver | None] | None = None,
 ) -> ThreadManager:
     """Build a pool of pipeline units behind one server."""
     from speech_to_speech.api.openai_realtime.server import RealtimeServer
@@ -807,6 +820,7 @@ def build_pipeline(
             stt_backend=args.stt_backend,
             llm_backend=args.llm_backend,
             tts_backend=args.tts_backend,
+            extension_factory=extension_factory,
         )
         for index in range(module_kwargs.num_pipelines)
     ]

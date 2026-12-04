@@ -205,6 +205,7 @@ class UsageMetrics(BaseModel):
     input_tokens: int = 0
     output_tokens: int = 0
     audio_duration_s: float = 0.0
+    output_audio_duration_s: float = 0.0
     responses_completed: int = 0
     responses_cancelled: int = 0
     tool_calls: int = 0
@@ -925,7 +926,8 @@ class RealtimeService:
             status=status,
             input_tokens=state.response_usage.input_tokens,
             output_tokens=state.response_usage.output_tokens,
-            audio_duration_s=state.response_usage.audio_duration_s,
+            input_audio_duration_s=state.response_usage.audio_duration_s,
+            output_audio_duration_s=state.response_usage.output_audio_duration_s,
             latencies=latencies,
             context=state.lifecycle_context,
         )

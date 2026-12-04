@@ -86,7 +86,8 @@ class TurnFinished:
     status: str
     input_tokens: int = 0
     output_tokens: int = 0
-    audio_duration_s: float = 0.0
+    input_audio_duration_s: float = 0.0
+    output_audio_duration_s: float = 0.0
     latencies: dict[str, float] = field(default_factory=dict)
     context: str | None = None
 

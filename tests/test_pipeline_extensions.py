@@ -208,6 +208,7 @@ def test_turn_finished_carries_content_free_usage_and_latency_snapshot() -> None
     )
     state = service._state(session_id)
     state.response_usage.audio_duration_s = 1.25
+    service.begin_audio_output(session_id, request.response_key, samples=40_000)
     tracker = service.turn_latency_store.get_or_create_response(request.response_key)
     tracker.record_stt(0.1)
     tracker.record_llm(0.4)
@@ -222,7 +223,8 @@ def test_turn_finished_carries_content_free_usage_and_latency_snapshot() -> None
     terminal = [event for name, event in observer.events if name == "turn_finished"][-1]
     assert terminal.input_tokens == 12
     assert terminal.output_tokens == 5
-    assert terminal.audio_duration_s == 1.25
+    assert terminal.input_audio_duration_s == 1.25
+    assert terminal.output_audio_duration_s == 2.5
     assert terminal.latencies == {
         "stt_s": 0.1,
         "llm_s": 0.4,

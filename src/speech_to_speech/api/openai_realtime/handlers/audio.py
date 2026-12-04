@@ -561,6 +561,8 @@ class AudioHandler(RealtimeBaseHandler):
             item_id,
         )
         self._service.response.record_audio_samples(conn_id, assistant_item_id, samples)
+        if samples > 0:
+            st.response_usage.output_audio_duration_s += samples / PIPELINE_SAMPLE_RATE
         if pcm:
             self._service.response.retain_audio(conn_id, assistant_item_id, pcm)
         pending = next(item for item in st.pending_text_outputs if int(item["output_index"]) == output_index)

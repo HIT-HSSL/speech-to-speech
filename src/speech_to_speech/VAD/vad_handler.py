@@ -181,12 +181,17 @@ class VADHandler(BaseHandler[VADIn, VADOut]):
                 speech_pad_ms=speech_pad_ms,
             )
         elif vad == "silero":
-            self.model, _ = torch.hub.load(
-                "snakers4/silero-vad:master",
-                "silero_vad",
-                trust_repo=True,
-                skip_validation=True,
-            )
+            try:
+                from silero_vad import load_silero_vad
+            except ImportError:
+                self.model, _ = torch.hub.load(
+                    "snakers4/silero-vad:master",
+                    "silero_vad",
+                    trust_repo=True,
+                    skip_validation=True,
+                )
+            else:
+                self.model = load_silero_vad()
             self.iterator = VADIterator(
                 self.model,
                 threshold=thresh,

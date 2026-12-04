@@ -125,6 +125,9 @@ webrtc = [
     # 1.17.1 completes DTLS handshakes with cryptography 51 / OpenSSL 4.1 (aiortc#1525).
     "aiortc>=1.17.1,<1.18",
 ]
+silero = [
+    "silero-vad>=6.2,<7",
+]
 whisper-mlx = [
     "lightning-whisper-mlx>=0.0.10; platform_system == 'Darwin'",
 ]

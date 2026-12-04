@@ -816,7 +816,10 @@ def create_app(
         # releases the unit, even if session setup fails.
         session_id = ""
         try:
-            session_id = unit.service.register()
+            session_id = unit.service.register(
+                ws.query_params.get("trace_id"),
+                ws.query_params.get("context"),
+            )
             unit.session.session_id = session_id
             logger.info(f"Client connected to pipeline {unit.index} (session {session_id})")
 
@@ -969,7 +972,10 @@ def create_app(
 
         pipeline_log_ctx.set(unit.index)
         try:
-            session_id = unit.service.register()
+            session_id = unit.service.register(
+                request.query_params.get("trace_id"),
+                request.query_params.get("context"),
+            )
             assert unit.session is not None
             unit.session.session_id = session_id
             logger.info(f"WebRTC client claiming pipeline {unit.index} (session {session_id})")

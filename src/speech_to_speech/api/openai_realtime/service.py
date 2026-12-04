@@ -254,6 +254,7 @@ class ConnState(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     session_id: str = Field(default_factory=lambda: _generate_id("session"))
+    lifecycle_context: str | None = Field(default=None, exclude=True, repr=False)
     conversation_id: str = Field(default_factory=lambda: _generate_id("conv"))
     runtime_config: RuntimeConfig = Field(default_factory=RuntimeConfig)
     in_response: bool = False
@@ -531,11 +532,13 @@ class RealtimeService:
         override = self._state(conn_id).runtime_config.false_interruption_timeout_ms
         return (self.false_interruption_timeout_ms if override is None else override) / 1000.0
 
-    def register(self) -> str:
+    def register(self, session_id: str | None = None, lifecycle_context: str | None = None) -> str:
         """Register a new connection and return its session_id."""
         if self.speculative_turns:
             self.speculative_turns.reset()
         state = ConnState(
+            **({"session_id": session_id} if session_id is not None else {}),
+            lifecycle_context=lifecycle_context,
             runtime_config=RuntimeConfig(
                 chat=Chat(self._chat_size),
                 session=SessionRequest(
@@ -544,6 +547,8 @@ class RealtimeService:
                 ),
             )
         )
+        if state.session_id in self._conns:
+            raise ValueError("Realtime session identifier is already active")
         state.runtime_config.bind_trace_session(state.session_id)
         self._conns[state.session_id] = state
         self.total_usage.connections += 1
@@ -712,11 +717,12 @@ class RealtimeService:
     def handle_response_cancel(self, conn_id: str) -> list[ServerEvent]:
         st = self._state(conn_id)
         response_key = st.current_response_key
+        terminal = self._turn_finished_event(conn_id, response_key, "cancelled")
         events = self.response.handle_response_cancel(conn_id)
         if response_key is not None:
             self._notify_lifecycle(
                 "turn_finished",
-                TurnFinished(session_id=conn_id, response_key=response_key, status="cancelled"),
+                terminal,
             )
             self._observed_final_text.discard((conn_id, response_key))
         return events
@@ -839,10 +845,11 @@ class RealtimeService:
                     )
                 return result
             if isinstance(event, AssistantResponseDoneEvent):
+                terminal = self._turn_finished_event(conn_id, event.response_key, event.status)
                 result = self.response.on_assistant_response_done(conn_id, event)
                 self._notify_lifecycle(
                     "turn_finished",
-                    TurnFinished(session_id=conn_id, response_key=event.response_key, status=event.status),
+                    terminal,
                 )
                 self._observed_final_text.discard((conn_id, event.response_key))
                 return result
@@ -850,6 +857,11 @@ class RealtimeService:
             if handler is None:
                 logger.debug("Unhandled pipeline event type: %s", type(event).__name__)
                 return []
+            failed_terminal = (
+                self._turn_finished_event(conn_id, event.response_key, "failed")
+                if isinstance(event, ResponseFailedEvent)
+                else None
+            )
             result = handler(conn_id, event)
             if isinstance(event, AssistantToolCallReadyEvent):
                 self._notify_lifecycle(
@@ -864,7 +876,7 @@ class RealtimeService:
             elif isinstance(event, ResponseFailedEvent):
                 self._notify_lifecycle(
                     "turn_finished",
-                    TurnFinished(session_id=conn_id, response_key=event.response_key, status="failed"),
+                    failed_terminal,
                 )
                 self._observed_final_text.discard((conn_id, event.response_key))
             return result
@@ -888,6 +900,35 @@ class RealtimeService:
             getattr(observer, method)(event)
         except Exception:
             logger.exception("Realtime lifecycle observer failed during %s", method)
+
+    def _turn_finished_event(
+        self,
+        conn_id: str,
+        response_key: str | None,
+        status: str,
+    ) -> TurnFinished:
+        state = self._state(conn_id)
+        tracker = self.turn_latency_store.get_response(response_key)
+        latencies: dict[str, float] = {}
+        if tracker is not None:
+            for name, value in (
+                ("stt_s", tracker.stt_s),
+                ("llm_s", tracker.llm_total_s or tracker.llm_s),
+                ("tts_first_audio_s", tracker.tts_ttfa_s),
+                ("e2e_s", tracker.e2e_s),
+            ):
+                if value is not None:
+                    latencies[name] = value
+        return TurnFinished(
+            session_id=conn_id,
+            response_key=response_key,
+            status=status,
+            input_tokens=state.response_usage.input_tokens,
+            output_tokens=state.response_usage.output_tokens,
+            audio_duration_s=state.response_usage.audio_duration_s,
+            latencies=latencies,
+            context=state.lifecycle_context,
+        )
 
     def is_turn_output_held(self, event: object) -> bool:
         """Whether assistant output must wait for its speculative turn to settle.

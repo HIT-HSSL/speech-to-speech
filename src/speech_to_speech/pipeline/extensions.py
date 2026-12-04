@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from queue import Queue
 from typing import Protocol
 from uuid import uuid4
@@ -84,6 +84,11 @@ class TurnFinished:
     session_id: str
     response_key: str | None
     status: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+    audio_duration_s: float = 0.0
+    latencies: dict[str, float] = field(default_factory=dict)
+    context: str | None = None
 
 
 class RealtimeLifecycleObserver(Protocol):

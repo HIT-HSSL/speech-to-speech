@@ -17,6 +17,7 @@ from speech_to_speech.pipeline.events import (
     AssistantOutputEvent,
     AssistantResponseDoneEvent,
     AssistantToolCallReadyEvent,
+    TokenUsageEvent,
 )
 from speech_to_speech.pipeline.extensions import (
     AudibleRevisionScope,
@@ -187,3 +188,54 @@ def test_lifecycle_observer_sees_only_the_accepted_realtime_lifecycle() -> None:
         "turn_finished",
         "function_finished",
     ]
+
+
+def test_turn_finished_carries_content_free_usage_and_latency_snapshot() -> None:
+    observer = RecordingObserver()
+    queue = Queue()
+    service = RealtimeService(text_prompt_queue=queue, should_listen=Event(), lifecycle_observer=observer)
+    session_id = service.register()
+    service.handle_response_create(session_id, ResponseCreateEvent(type="response.create"))
+    request = queue.get_nowait()
+    service.response.mark_response_created_sent(session_id, request.response_key)
+    service.dispatch_pipeline_event(
+        session_id,
+        TokenUsageEvent(
+            response_key=request.response_key,
+            input_tokens=12,
+            output_tokens=5,
+        ),
+    )
+    state = service._state(session_id)
+    state.response_usage.audio_duration_s = 1.25
+    tracker = service.turn_latency_store.get_or_create_response(request.response_key)
+    tracker.record_stt(0.1)
+    tracker.record_llm(0.4)
+    tracker.record_tts_ttfa(0.08)
+    tracker.record_e2e(0.65)
+
+    service.dispatch_pipeline_event(
+        session_id,
+        AssistantResponseDoneEvent(response_key=request.response_key),
+    )
+
+    terminal = [event for name, event in observer.events if name == "turn_finished"][-1]
+    assert terminal.input_tokens == 12
+    assert terminal.output_tokens == 5
+    assert terminal.audio_duration_s == 1.25
+    assert terminal.latencies == {
+        "stt_s": 0.1,
+        "llm_s": 0.4,
+        "tts_first_audio_s": 0.08,
+        "e2e_s": 0.65,
+    }
+
+
+def test_caller_supplied_trace_id_becomes_the_internal_session_correlation() -> None:
+    service = RealtimeService()
+
+    session_id = service.register("corr-8f14e45f", "project-42")
+
+    assert session_id == "corr-8f14e45f"
+    assert service._state(session_id).lifecycle_context == "project-42"
+    service.unregister(session_id)

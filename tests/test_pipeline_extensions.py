@@ -53,6 +53,22 @@ def test_injected_speech_uses_the_ordered_assistant_and_tts_path() -> None:
     assert assistant.audible_revision == tts.audible_revision == revision.value
 
 
+def test_injected_speech_inherits_the_pipeline_cancel_generation() -> None:
+    queue = Queue()
+    port = SpeechInjectionPort(queue, generation=lambda: 7)
+
+    port.enqueue(
+        GroundedUtterance(
+            text="One moment.",
+            response_key="response-1",
+        )
+    )
+
+    assistant = queue.get_nowait()
+    tts = queue.get_nowait()
+    assert assistant.cancel_generation == tts.cancel_generation == 7
+
+
 def test_superseding_one_revision_does_not_cancel_effectful_generation() -> None:
     queue = Queue()
     port = SpeechInjectionPort(queue)

@@ -661,7 +661,11 @@ def _build_pipeline_unit(
     text_output_queue: Queue[TextEventItem] = NotifyingQueue(signal=output_signal)
 
     audible_revisions = AudibleRevisionScope()
-    speech_injection = SpeechInjectionPort(lm_processed_queue, audible_revisions)
+    speech_injection = SpeechInjectionPort(
+        lm_processed_queue,
+        audible_revisions,
+        generation=lambda: cancel_scope.generation,
+    )
 
     chat_size = llm_selection.config.get("chat_size", 10)
     default_instructions = llm_selection.config.get("init_chat_prompt")

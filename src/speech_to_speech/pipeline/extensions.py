@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from queue import Queue
 from typing import Protocol
@@ -102,18 +103,27 @@ class RealtimeLifecycleObserver(Protocol):
 class SpeechInjectionPort:
     """Insert grounded speech through the normal ordered assistant/TTS queue."""
 
-    def __init__(self, queue: Queue, revisions: AudibleRevisionScope | None = None) -> None:
+    def __init__(
+        self,
+        queue: Queue,
+        revisions: AudibleRevisionScope | None = None,
+        generation: Callable[[], int | None] | None = None,
+    ) -> None:
         self._queue = queue
         self.revisions = revisions or AudibleRevisionScope()
+        self._generation = generation or (lambda: None)
         self.cancel_generation: int | None = None
 
     def enqueue(self, utterance: GroundedUtterance) -> AudibleRevision:
         revision = self.revisions.allocate()
-        self.cancel_generation = utterance.cancel_generation
+        cancel_generation = utterance.cancel_generation
+        if cancel_generation is None:
+            cancel_generation = self._generation()
+        self.cancel_generation = cancel_generation
         common = {
             "turn_id": utterance.turn_id,
             "turn_revision": utterance.turn_revision,
-            "cancel_generation": utterance.cancel_generation,
+            "cancel_generation": cancel_generation,
             "response_key": utterance.response_key,
             "audible_revision": revision.value,
         }

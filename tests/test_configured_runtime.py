@@ -97,6 +97,16 @@ def test_named_pools_are_independent_and_explicitly_started(config, builder, mon
         result.start()
 
 
+def test_configured_runtime_passes_the_extension_factory_to_every_pipeline(config, builder):
+    extension_factory = object()
+
+    result = runtime.build_configured_runtime(config, Event(), extension_factory=extension_factory)
+
+    assert len(builder) == 3
+    assert all(call["extension_factory"] is extension_factory for call in builder)
+    result.stop()
+
+
 def test_stop_before_start_cleans_once(config, builder):
     result = runtime.build_configured_runtime(config, Event())
     handlers = [u.handlers[0] for pool in result.pools.values() for u in pool]

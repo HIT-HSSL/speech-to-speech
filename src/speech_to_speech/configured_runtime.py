@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import signal
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import fields
 from ipaddress import ip_address
@@ -17,7 +18,10 @@ from speech_to_speech.config import ConfigurationError, ResolvedConfig
 if TYPE_CHECKING:
     from speech_to_speech.api.openai_realtime.audio_client import RealtimeAudioClientConfig
     from speech_to_speech.api.openai_realtime.pipeline_unit import PipelineUnit
+    from speech_to_speech.pipeline.extensions import RealtimeLifecycleObserver, SpeechInjectionPort
     from speech_to_speech.s2s_pipeline import ParsedArguments
+
+ExtensionFactory = Callable[[int, "SpeechInjectionPort"], "RealtimeLifecycleObserver | None"]
 
 logger = logging.getLogger(__name__)
 _JOIN_TIMEOUT_S = 5.0
@@ -274,13 +278,23 @@ class ConfiguredRuntime:
             raise ConfiguredRuntimeError(self._failure)
 
 
-def build_configured_runtime(config: ResolvedConfig, stop_event: Event) -> ConfiguredRuntime:
+def build_configured_runtime(
+    config: ResolvedConfig,
+    stop_event: Event,
+    *,
+    extension_factory: ExtensionFactory | None = None,
+) -> ConfiguredRuntime:
     """Construct independent named workers. Models can initialize before start()."""
     _validate_counts(config)
-    return _build_runtime(_adapt(config), stop_event)
+    return _build_runtime(_adapt(config), stop_event, extension_factory=extension_factory)
 
 
-def _build_runtime(arguments: dict[str, ParsedArguments], stop_event: Event) -> ConfiguredRuntime:
+def _build_runtime(
+    arguments: dict[str, ParsedArguments],
+    stop_event: Event,
+    *,
+    extension_factory: ExtensionFactory | None = None,
+) -> ConfiguredRuntime:
     from speech_to_speech.s2s_pipeline import _build_pipeline_unit
 
     result = ConfiguredRuntime(stop_event)
@@ -300,6 +314,7 @@ def _build_runtime(arguments: dict[str, ParsedArguments], stop_event: Event) -> 
                     llm_backend=args.llm_backend.copy_for_pipeline(),
                     tts_backend=args.tts_backend.copy_for_pipeline(),
                     resource_ledger=result._resources,
+                    extension_factory=extension_factory,
                 )
                 result.pools[name].append(unit)
                 result._handlers.extend(unit.handlers)
@@ -311,14 +326,20 @@ def _build_runtime(arguments: dict[str, ParsedArguments], stop_event: Event) -> 
     return result
 
 
-def build_configured_server(config: ResolvedConfig, stop_event: Event, *, local: bool = False) -> ConfiguredRuntime:
+def build_configured_server(
+    config: ResolvedConfig,
+    stop_event: Event,
+    *,
+    local: bool = False,
+    extension_factory: ExtensionFactory | None = None,
+) -> ConfiguredRuntime:
     """Publish one definition through a server, with an optional loopback client."""
     _validate_counts(config)
     if len(config.pipelines) != 1:
         raise ConfigurationError("Serving requires exactly one selected pipeline definition.")
     client_config = build_configured_client(config, local=True) if local else None
     arguments = _adapt(config)
-    result = _build_runtime(arguments, stop_event)
+    result = _build_runtime(arguments, stop_event, extension_factory=extension_factory)
     try:
         from speech_to_speech.api.openai_realtime.audio_client import RealtimeAudioClient
         from speech_to_speech.api.openai_realtime.server import RealtimeServer
